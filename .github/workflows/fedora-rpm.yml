@@ -1,0 +1,166 @@
+name: Fedora RPM
+
+on:
+  schedule:
+    - cron: '27 * * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Official stable tag (leave empty for the latest release)'
+        type: string
+        required: false
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/fedora-rpm.yml'
+      - 'scripts/**'
+      - 'vidbee.spec'
+      - 'LICENSE'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fedora-rpm
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: nexmoe/VidBee
+  FEDORA_VERSION: '45'
+
+jobs:
+  rpm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Find the upstream release
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          endpoint=latest
+          if [[ -n "$REQUESTED_TAG" ]]; then
+            [[ "$REQUESTED_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            endpoint="tags/$REQUESTED_TAG"
+          fi
+          gh api "repos/$UPSTREAM_REPO/releases/$endpoint" > "$RUNNER_TEMP/upstream.json"
+          tag=$(jq -er 'select(.draft == false and .prerelease == false) | .tag_name' "$RUNNER_TEMP/upstream.json")
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version=${tag#v}
+
+          local_release=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -cs --arg tag "$tag" 'flatten | map(select(.tag_name == $tag)) | first // empty')
+          draft=false
+          if [[ -n "$local_release" ]]; then
+            draft=$(jq -r '.draft' <<< "$local_release")
+            if [[ "$draft" == false ]]; then
+              jq -e --arg prefix "vidbee-$version-" --arg suffix ".fc$FEDORA_VERSION.x86_64.rpm" '
+                [.assets[] | select(.state == "uploaded") | .name] as $assets |
+                any($assets[]; startswith($prefix) and endswith($suffix) and
+                  (. + ".sha256" as $checksum | $assets | index($checksum) != null))
+              ' <<< "$local_release" > /dev/null
+              echo "$tag already has a published Fedora RPM."
+              exit 0
+            fi
+          fi
+
+          deb="vidbee_${version}_amd64.deb"
+          digest=$(jq -er --arg name "$deb" '
+            .assets[] | select(.name == $name and .state == "uploaded") | .digest
+          ' "$RUNNER_TEMP/upstream.json")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          {
+            echo "tag=$tag"
+            echo "deb=$deb"
+            echo "sha256=${digest#sha256:}"
+            echo "draft=$draft"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Download and verify the official Linux build
+        if: steps.source.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.source.outputs.tag }}
+          DEB: ${{ steps.source.outputs.deb }}
+          SHA256: ${{ steps.source.outputs.sha256 }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          gh release download "$TAG" --repo "$UPSTREAM_REPO" --pattern "$DEB"
+          printf '%s  %s\n' "$SHA256" "$DEB" | sha256sum --check
+
+      - name: Build the RPM on Fedora
+        id: build
+        if: steps.source.outputs.tag != ''
+        env:
+          TAG: ${{ steps.source.outputs.tag }}
+          DEB: ${{ steps.source.outputs.deb }}
+        run: |
+          mkdir -p dist
+          docker run --rm \
+            --volume "$PWD:/source:ro" \
+            --volume "$RUNNER_TEMP/$DEB:/input.deb:ro" \
+            --volume "$PWD/dist:/output" \
+            --env RPM_OUTPUT_DIR=/output \
+            "fedora:$FEDORA_VERSION" bash -euc '
+              dnf -y install binutils desktop-file-utils redhat-rpm-config rpm-build tar xz zstd
+              /source/scripts/build-rpm.sh "$1" /input.deb
+            ' bash "$TAG"
+          rpms=(dist/*.x86_64.rpm)
+          [[ ${#rpms[@]} == 1 && -f ${rpms[0]} ]]
+          echo "rpm=${rpms[0]##*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Install and verify the RPM on clean Fedora
+        if: steps.source.outputs.tag != ''
+        env:
+          RPM: ${{ steps.build.outputs.rpm }}
+        run: |
+          (cd dist && sha256sum --check "$RPM.sha256")
+          docker run --rm \
+            --volume "$PWD/dist:/packages:ro" \
+            --volume "$PWD/scripts/verify-install.sh:/verify-install.sh:ro" \
+            "fedora:$FEDORA_VERSION" bash -euc '
+              dnf -y --setopt=install_weak_deps=False install "/packages/$1"
+              bash /verify-install.sh
+            ' bash "$RPM"
+
+      - name: Publish the Fedora Release
+        if: steps.source.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.source.outputs.tag }}
+          RPM: ${{ steps.build.outputs.rpm }}
+          DRAFT: ${{ steps.source.outputs.draft }}
+          DEB: ${{ steps.source.outputs.deb }}
+          SHA256: ${{ steps.source.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/release-notes.md"
+          url=$(jq -er '.html_url' "$RUNNER_TEMP/upstream.json")
+          {
+            printf 'Fedora 45 x86_64 RPM for [VidBee %s](%s).\n\n' "$TAG" "$url"
+            printf 'Install or upgrade with `sudo dnf install ./%s`.\n\n' "$RPM"
+            printf 'Official input: `%s` (SHA-256 `%s`).\n\n' "$DEB" "$SHA256"
+            printf '## Upstream release notes\n\n'
+            jq -r '.body // ""' "$RUNNER_TEMP/upstream.json"
+          } > "$notes"
+
+          if [[ "$DRAFT" != true ]]; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "VidBee $TAG for Fedora" --notes-file "$notes" --draft
+          fi
+          gh release upload "$TAG" "dist/$RPM" "dist/$RPM.sha256" \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
+          latest=$(gh api "repos/$UPSTREAM_REPO/releases/latest" --jq .tag_name)
+          make_latest=false
+          if [[ "$TAG" == "$latest" ]]; then
+            make_latest=true
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$notes" \
+            --draft=false --latest="$make_latest"
