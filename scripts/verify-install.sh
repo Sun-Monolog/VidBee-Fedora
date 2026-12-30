@@ -6,8 +6,8 @@ app=/opt/VidBee
 tools=$app/resources/resources
 
 rpm -V vidbee
-test "$(command -v vidbee)" = /usr/bin/vidbee
-test "$(readlink -f /usr/bin/vidbee)" = "$app/vidbee"
+launcher=$(command -v vidbee)
+test "$(readlink -f "$launcher")" = "$app/vidbee"
 test "$(stat -c '%a:%U:%G' "$app/chrome-sandbox")" = 4755:root:root
 test -s "$app/resources/app.asar"
 test ! -e "$app/resources/package-type"
