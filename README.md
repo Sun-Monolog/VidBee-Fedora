@@ -1,6 +1,6 @@
 # VidBee for Fedora
 
-Fedora 45 x86_64 RPMs for the [VidBee desktop app](https://github.com/nexmoe/VidBee). Each RPM uses the Linux build published by VidBee upstream and retains its desktop launcher, URL handlers, and bundled media tools.
+Fedora 45 x86_64 RPMs for the [VidBee desktop app](https://github.com/nexmoe/VidBee). Each RPM uses the Linux build published by VidBee upstream and retains its desktop launcher and URL handlers, along with the bundled yt-dlp and QuickJS tools.
 
 ## Install or upgrade
 
@@ -12,6 +12,8 @@ sudo dnf install ./vidbee-2.6.1-1.fc45.x86_64.rpm
 ```
 
 Use the same DNF command with the new RPM when upgrading. Start VidBee from the application menu or run `vidbee`.
+
+VidBee uses the FFmpeg and ffprobe supplied by DNF. Codec availability follows your system’s FFmpeg package. Features that encode video with `libx264` require an FFmpeg build with that encoder.
 
 ## Release automation
 
@@ -29,3 +31,7 @@ sudo dnf install binutils desktop-file-utils redhat-rpm-config rpm-build tar xz 
 ```
 
 The RPM and its checksum are written to `dist/`.
+
+## Upstream sources
+
+The release notes link to the VidBee source Release. The bundle retains the upstream Electron and Chromium notices in `/opt/VidBee`. For bundled yt-dlp sources and license information, see the [yt-dlp release archive](https://github.com/yt-dlp/yt-dlp/releases) and [third-party notices](https://github.com/yt-dlp/yt-dlp/blob/master/THIRD_PARTY_LICENSES.txt).

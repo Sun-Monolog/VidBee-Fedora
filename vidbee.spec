@@ -2,6 +2,7 @@
 %global source_date_epoch_from_changelog 0
 # Preserve upstream Electron binaries, rpaths and bundled tool payloads.
 %global __os_install_post %{nil}
+%global _binary_payload w9.zstdio
 %global appdir /opt/VidBee
 %global __requires_exclude ^libffmpeg[.]so[(]
 
@@ -21,6 +22,8 @@ BuildRequires:  redhat-rpm-config
 BuildRequires:  xz
 BuildRequires:  zstd
 AutoProv:       no
+Requires:       %{_bindir}/ffmpeg
+Requires:       %{_bindir}/ffprobe
 Requires:       libnotify
 Requires:       libsecret
 Requires:       xdg-utils
@@ -47,7 +50,14 @@ chmod 4755 '%{buildroot}%{appdir}/chrome-sandbox'
 
 # Disable the Debian updater and leave upgrades to DNF.
 rm -f '%{buildroot}%{appdir}/resources/'{apparmor-profile,app-update.yml,package-type}
-ln -sr "%{buildroot}%{appdir}/vidbee" "%{buildroot}%{_bindir}/vidbee"
+# Keep the paths VidBee uses and resolve FFmpeg through the system packages.
+ffmpeg_dir='%{buildroot}%{appdir}/resources/resources/ffmpeg'
+install -d "$ffmpeg_dir"
+for tool in ffmpeg ffprobe; do
+    rm -f "$ffmpeg_dir/$tool"
+    ln -sr "%{buildroot}%{_bindir}/$tool" "$ffmpeg_dir/$tool"
+done
+ln -sr '%{buildroot}%{appdir}/vidbee' '%{buildroot}%{_bindir}/vidbee'
 
 install -Dm644 usr/share/applications/vidbee.desktop \
     '%{buildroot}%{_datadir}/applications/vidbee.desktop'

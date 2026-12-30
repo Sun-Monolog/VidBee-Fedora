@@ -146,6 +146,7 @@ jobs:
             printf 'Fedora 45 x86_64 RPM for [VidBee %s](%s).\n\n' "$TAG" "$url"
             printf 'Install or upgrade with `sudo dnf install ./%s`.\n\n' "$RPM"
             printf 'Official input: `%s` (SHA-256 `%s`).\n\n' "$DEB" "$SHA256"
+            printf 'FFmpeg and ffprobe are provided by DNF. Codec support follows the system FFmpeg package.\n\n'
             printf '## Upstream release notes\n\n'
             jq -r '.body // ""' "$RUNNER_TEMP/upstream.json"
           } > "$notes"

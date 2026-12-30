@@ -21,6 +21,14 @@ if grep -F 'not found' <<< "$dependencies"; then
 fi
 
 "$tools/yt-dlp_linux" --version
-"$tools/ffmpeg/ffmpeg" -version > /dev/null
-"$tools/ffmpeg/ffprobe" -version > /dev/null
+for tool in ffmpeg ffprobe; do
+    test "$(readlink -f "$tools/ffmpeg/$tool")" = "/usr/bin/$tool"
+    "$tools/ffmpeg/$tool" -version > /dev/null
+done
 "$tools/quickjs/qjs" -e 'if (1 + 1 !== 2) throw new Error("QuickJS smoke test failed")'
+
+sample=$(mktemp --suffix=.wav)
+trap 'rm -f -- "$sample"' EXIT
+"$tools/ffmpeg/ffmpeg" -v error -y -f lavfi -i sine=frequency=440 -t 0.1 "$sample"
+"$tools/ffmpeg/ffprobe" -v error -show_entries stream=codec_name "$sample" |
+    grep -Fx 'codec_name=pcm_s16le'
